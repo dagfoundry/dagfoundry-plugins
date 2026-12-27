@@ -11,6 +11,7 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = [
     "pydantic>=2.12,<3",
+    "sqlalchemy>=2.0,<3",
     "tzdata>=2025.2",
 ]
 
