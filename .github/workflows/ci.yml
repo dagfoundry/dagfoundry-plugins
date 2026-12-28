@@ -1,0 +1,65 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  UV_LOCKED: "1" # Fail when uv.lock does not match pyproject.toml.
+
+jobs:
+  offline:
+    name: Offline (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11.18", "3.12.16", "3.13.18", "3.14.10"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          python-version: ${{ matrix.python }}
+      - name: Install without Airflow
+        run: uv sync
+      - name: Check that Airflow is not installed
+        run: uv run python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('airflow') is not None)"
+      - name: Lint
+        run: uv run ruff check .
+      - name: Check formatting
+        run: uv run ruff format --check .
+      - name: Check types
+        run: uv run mypy
+      - name: Test
+        run: uv run pytest
+
+  integration:
+    name: Integration (Airflow 3.4.1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AIRFLOW_HOME: ${{ github.workspace }}/.airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          python-version: "3.13.18"
+      # The docker extra brings in Airflow, at the version in uv.lock.
+      - name: Install with Airflow
+        run: uv sync --extra docker
+      - name: Check the Airflow version
+        run: uv run --extra docker python -c "import airflow; assert airflow.__version__ == '3.4.1', airflow.__version__"
+      - name: Create the Airflow database
+        run: uv run --extra docker airflow db migrate
+      # Separate from the other tests, which replace Airflow with stubs.
+      - name: Test
+        run: uv run --extra docker pytest tests/integration
