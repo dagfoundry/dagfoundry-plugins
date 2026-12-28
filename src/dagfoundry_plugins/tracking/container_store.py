@@ -6,6 +6,8 @@ approved container image with a Protocol v1 `tracking.record@1` request and veri
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import subprocess
@@ -29,11 +31,38 @@ TRACKING_RUNTIME_JSON_ENV = "DAGFOUNDRY_TRACKING_RUNTIME_JSON"
 ContainerRunner = Callable[[ContainerRuntime, str], str]
 
 
+def _mount_option(mount: Mapping[str, Any]) -> str:
+    """Convert a Docker API mount, as DockerOperator takes it, to a `docker run --mount` value."""
+    settings = {
+        str(name).lower(): value for name, value in mount.items() if value not in (None, "", {})
+    }
+    target = settings.pop("target", None)
+    if not target:
+        raise ContainerProtocolError("A tracking container mount needs a Target.")
+    fields = [f"type={settings.pop('type', 'volume')}"]
+    source = settings.pop("source", None)
+    if source:
+        fields.append(f"source={source}")
+    fields.append(f"target={target}")
+    if settings.pop("readonly", False):
+        fields.append("readonly")
+    if settings:
+        raise ContainerProtocolError(
+            f"Unsupported tracking container mount settings: {', '.join(sorted(settings))}."
+        )
+    # Docker reads the value as one CSV record, so a path that contains a comma needs quotes.
+    line = io.StringIO()
+    csv.writer(line, lineterminator="").writerow(fields)
+    return line.getvalue()
+
+
 def _default_docker_runner(runtime: ContainerRuntime, request_json: str) -> str:
     """Invoke `docker run --rm ... <image> run` and return the final output line."""
     cmd: list[str] = ["docker", "run", "--rm"]
     if runtime.network_mode:
         cmd.extend(["--network", runtime.network_mode])
+    for mount in runtime.mounts:
+        cmd.extend(["--mount", _mount_option(mount)])
     for key, value in runtime.environment_vars.items():
         cmd.extend(["-e", f"{key}={value}"])
     cmd.extend(["-e", f"DAGFOUNDRY_REQUEST={request_json}"])

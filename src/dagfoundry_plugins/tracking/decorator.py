@@ -14,6 +14,7 @@ from dagfoundry_plugins.tracking.models import (
     TaskAttemptRecord,
     make_pipeline_run_id,
     make_task_attempt_id,
+    map_index_of,
     utc_now,
 )
 from dagfoundry_plugins.tracking.store import RunStateStore, store_from_env
@@ -106,7 +107,7 @@ def attach_run_tracking(
             env = env_name()
             dag_id, run_id, dag_run, ti = _extract_ids(context)
             task_id = str(getattr(ti, "task_id", None) or "unknown_task")
-            map_index = int(getattr(ti, "map_index", -1) or -1)
+            map_index = map_index_of(ti)
             try_number = int(getattr(ti, "try_number", 1) or 1)
             task = getattr(ti, "task", None) or context.get("task")
             operation = getattr(task, "operation", None)
