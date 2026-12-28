@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from dagfoundry_plugins.protocol import ContainerRuntime
+from dagfoundry_plugins.protocol import ContainerProtocolError, ContainerRuntime
 from dagfoundry_plugins.tracking import (
     TRACKING_DB_URL_ENV,
     TRACKING_IMAGE_ENV,
@@ -31,6 +31,7 @@ from dagfoundry_plugins.tracking import (
     store_from_env,
     tracked_dag,
 )
+from dagfoundry_plugins.tracking.container_store import _default_docker_runner
 
 
 def test_deterministic_unique_identifiers() -> None:
@@ -264,6 +265,81 @@ def test_attach_run_tracking_works_directly_on_dag_object(tmp_path: Path) -> Non
     assert record is not None
     assert record.state is RunState.FAILED
     assert record.error_message == "bad data"
+
+
+def _mapped_instance(map_index: int | None) -> SimpleNamespace:
+    return SimpleNamespace(
+        dag_id="mapped", run_id="run-1", task_id="square", map_index=map_index, try_number=1
+    )
+
+
+def test_listener_keeps_the_index_of_every_mapped_task(tmp_path: Path) -> None:
+    store = SqlRunStateStore(f"sqlite:///{tmp_path / 'mapped.db'}")
+    listener = PipelineRunListener(store=store, environment="prod")
+    for map_index in (None, -1, 0, 1):
+        listener.on_task_instance_running(None, _mapped_instance(map_index))
+
+    attempts = store.list_task_attempts(make_pipeline_run_id("prod", "mapped", "run-1"))
+    assert sorted(attempt.map_index for attempt in attempts) == [-1, 0, 1]
+
+
+def test_callbacks_keep_the_index_of_every_mapped_task(tmp_path: Path) -> None:
+    store = SqlRunStateStore(f"sqlite:///{tmp_path / 'mapped.db'}")
+    task = SimpleNamespace(task_id="square")
+    dag = SimpleNamespace(dag_id="mapped", tasks=[task])
+    attach_run_tracking(dag, store=store, environment="prod")
+    for map_index in (0, 1):
+        for callback in task.on_execute_callback:
+            callback({"dag": dag, "ti": _mapped_instance(map_index)})
+
+    attempts = store.list_task_attempts(make_pipeline_run_id("prod", "mapped", "run-1"))
+    assert sorted(attempt.map_index for attempt in attempts) == [0, 1]
+
+
+def _run_with_mounts(monkeypatch: pytest.MonkeyPatch, *mounts: dict[str, Any]) -> list[str]:
+    """Return the `--mount` values of the `docker run` command."""
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **_kwargs: Any) -> SimpleNamespace:
+        commands.append(command)
+        return SimpleNamespace(returncode=0, stdout="DF_RESULT {}\n", stderr="")
+
+    monkeypatch.setattr("dagfoundry_plugins.tracking.container_store.subprocess.run", fake_run)
+    runtime = ContainerRuntime(
+        image="dagfoundry-container:dev", environment="prod", release="rel-9", mounts=mounts
+    )
+    assert _default_docker_runner(runtime, "{}") == "DF_RESULT {}"
+    (command,) = commands
+    assert command[-2:] == ["dagfoundry-container:dev", "run"]
+    return [command[index + 1] for index, part in enumerate(command) if part == "--mount"]
+
+
+def test_docker_runner_passes_the_runtime_mounts(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _run_with_mounts(monkeypatch) == []
+    assert _run_with_mounts(
+        monkeypatch,
+        {"Type": "volume", "Source": "tracking", "Target": "/data"},
+        {"type": "bind", "source": "/etc/a,b", "target": "/config", "ReadOnly": True},
+        {"Type": "tmpfs", "Source": None, "Target": "/scratch"},
+    ) == [
+        "type=volume,source=tracking,target=/data",
+        'type=bind,"source=/etc/a,b",target=/config,readonly',
+        "type=tmpfs,target=/scratch",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mount", "message"),
+    [
+        ({"Type": "volume", "Source": "tracking"}, "needs a Target"),
+        ({"Target": "/data", "VolumeOptions": {"NoCopy": True}}, "volumeoptions"),
+    ],
+)
+def test_docker_runner_refuses_a_mount_it_cannot_pass_on(
+    monkeypatch: pytest.MonkeyPatch, mount: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ContainerProtocolError, match=message):
+        _run_with_mounts(monkeypatch, mount)
 
 
 def test_plugin_registers_listener(monkeypatch: pytest.MonkeyPatch) -> None:

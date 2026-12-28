@@ -27,6 +27,12 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def map_index_of(task_instance: Any) -> int:
+    """Return the map index, or -1 for an unmapped task. Index 0 is the first mapped task."""
+    map_index = getattr(task_instance, "map_index", None)
+    return -1 if map_index is None else int(map_index)
+
+
 def make_pipeline_run_id(environment: str, dag_id: str, airflow_run_id: str) -> str:
     """Return a deterministic unique UUID for `(environment, dag_id, airflow_run_id)`."""
     return str(uuid.uuid5(_RUN_ID_NAMESPACE, f"{environment}:{dag_id}:{airflow_run_id}"))
