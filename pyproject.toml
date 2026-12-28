@@ -9,6 +9,7 @@ description = "Reusable Apache Airflow components for DagFoundry"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = [
     "pydantic>=2.12,<3",
     "sqlalchemy>=2.0,<3",

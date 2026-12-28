@@ -2,13 +2,21 @@
 
 [Project index](../../dagfoundry/README.md) · [Compiler architecture](../../dagfoundry/docs/architecture.md) · [Container plan](../../dagfoundry-container/docs/dagfoundry-container.md) · [Rollout](#rollout)
 
-**Design proposal.** Give teams one independently versioned Python package of reusable Airflow components. Start with direct Python imports in hand-written DAGs. Add DagFoundry YAML bindings as the compiler gains support. The package and examples below are planned.
+**Design proposal, partly built.** Give teams one independently versioned Python package of reusable Airflow components. The [README](../README.md) documents what works today. This page keeps the original design, so its examples do not all run.
+
+| Part of the design | Status |
+| --- | --- |
+| `DagFoundryDockerOperator` | Built |
+| `BusinessDayTimetable` with versioned calendars such as `orders.r2` | Not built. `NYSETimetable` and `NSETimetable` were built instead, with `extra_holidays` and `extra_working_days` |
+| Listeners | Built, for run tracking |
+| Compiler support | Built for the two exchange timetables and for container operations. The `platform.business_day@1` binding is not |
+| Extension catalog, sensors, triggers, hooks, notifiers, macros and operator links | Not built |
 
 **Pilot.** The Customers and Orders teams use the same Docker operator and business-day timetable. Each team supplies its own calendar and runtime configuration. When Orders adds a holiday, a reviewer should see which run disappears and confirm that the Customers schedule stays the same.
 
 ## Where code belongs
 
-The planned GitHub repository is `dagfoundry/dagfoundry-plugins`, a sibling of the compiler and container projects. The [repository boundaries](../../dagfoundry/docs/architecture.md#repository-boundaries) define what each project releases.
+The GitHub repository is `dagfoundry/dagfoundry-plugins`, a sibling of the compiler and container projects. The [repository boundaries](../../dagfoundry/docs/architecture.md#repository-boundaries) define what each project releases.
 
 | Project | Owns | Example |
 | --- | --- | --- |
@@ -128,7 +136,7 @@ If a later hook needs a discoverable custom connection type, add provider metada
 
 ### Future compiler integration
 
-The current [schedule schema](../../dagfoundry/docs/schema.md#schedule) accepts strings or null. The following fragment proposes a future schedule binding. The adapter supplies `timezone` from the pipeline.
+The current [schedule schema](../../dagfoundry/docs/schema.md#schedule) accepts strings, null and the two exchange timetables. The following fragment proposes a future schedule binding. The adapter supplies `timezone` from the pipeline.
 
 ```yaml
 pipeline:
